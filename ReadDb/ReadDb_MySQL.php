@@ -181,7 +181,9 @@ class ReadDb_MySQL{
         foreach($results as $tableName => $colArr){
         	$dbManager->Query('SHOW INDEX FROM `'.$tableName.'`');
         	$rows = $dbManager->FetchAssocList();
+        	$multiColumnIndexNames = self::GetMultiColumnIndexNames($rows);
         	foreach($rows as $row){
+        		if(isset($multiColumnIndexNames[$row['Key_name']]) && $row['Index_type'] != "FULLTEXT") continue;
         		$colName = $row['Column_name'];
 				
         		$results[$tableName][$colName]['IndexPrefixLength'] = $row['Sub_part'];
@@ -204,5 +206,54 @@ class ReadDb_MySQL{
         }
 	
 	    return $results;
+	}
+
+	/**
+	 * Returns the multi-column indexes (other than PRIMARY) on the given table. Key is the index name, value is array('Type'=>"NONUNIQUE"|"UNIQUE"|"FULLTEXT", 'Columns'=>array(array('Name'=>..., 'PrefixLength'=>int|null), ...)) with columns in index order
+	 * @param DbManager $dbManager
+	 * @param string $table
+	 * @return array
+	 */
+	function GetMultiColumnIndexes($dbManager, $table){
+		$dbManager->Query('SHOW INDEX FROM `'.$table.'`');
+		return self::ParseMultiColumnIndexes($dbManager->FetchAssocList());
+	}
+
+	/**
+	 * Groups "SHOW INDEX" rows into multi-column indexes (other than PRIMARY)
+	 * @param array $showIndexRows
+	 * @return array See GetMultiColumnIndexes()
+	 */
+	static function ParseMultiColumnIndexes($showIndexRows){
+		$indexes = array();
+		foreach(self::GetMultiColumnIndexNames($showIndexRows) as $indexName=>$rows){
+			usort($rows, function($a, $b){
+				return (int)$a['Seq_in_index'] <=> (int)$b['Seq_in_index'];
+			});
+			if($rows[0]['Index_type'] == "FULLTEXT") $type = "FULLTEXT";
+			else if($rows[0]['Non_unique']) $type = "NONUNIQUE";
+			else $type = "UNIQUE";
+			$columns = array();
+			foreach($rows as $row){
+				$columns[] = array(
+					'Name' => $row['Column_name'],
+					'PrefixLength' => ($row['Sub_part'] !== null && $row['Sub_part'] !== '' ? (int)$row['Sub_part'] : null)
+				);
+			}
+			$indexes[$indexName] = array('Type'=>$type, 'Columns'=>$columns);
+		}
+		return $indexes;
+	}
+
+	private static function GetMultiColumnIndexNames($showIndexRows){
+		$rowsByIndex = array();
+		foreach($showIndexRows as $row){
+			$rowsByIndex[$row['Key_name']][] = $row;
+		}
+		$multiColumn = array();
+		foreach($rowsByIndex as $indexName=>$rows){
+			if($indexName !== 'PRIMARY' && count($rows) > 1) $multiColumn[$indexName] = $rows;
+		}
+		return $multiColumn;
 	}
 }

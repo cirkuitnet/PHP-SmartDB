@@ -25,7 +25,7 @@ require_once(dirname(__FILE__).'/SmartRow.php');
  * @package SmartDatabase
  */
 class SmartDatabase implements ArrayAccess, Countable{
-	const Version = "1.49"; //should update this for ANY change to structure at least. used for determining if a serialized SmartDatabase object is invalid/out of date
+	const Version = "1.50"; //should update this for ANY change to structure at least. used for determining if a serialized SmartDatabase object is invalid/out of date
 	
 	/////////////////////////////// SERIALIZATION - At top so we don't forget to update these when we add new vars //////////////////////////
 		/**
@@ -402,6 +402,26 @@ class SmartDatabase implements ArrayAccess, Countable{
 
 				$xml .= ' />'."\n";
 			}
+			$indexes = $Table->GetIndexes();
+			if($indexes){
+				$xml .= '			<Indexes>'."\n";
+				foreach($indexes as $indexName=>$index){
+					$xml .= '				<Index Name="'.htmlspecialchars($indexName).'"';
+					if($index['Type'] !== "NONUNIQUE"){
+						$xml .= ' Type="'.$index['Type'].'"';
+					}
+					$xml .= ">\n";
+					foreach($index['Columns'] as $indexColumn){
+						$xml .= '					<Field Name="'.htmlspecialchars($indexColumn['Name']).'"';
+						if($indexColumn['PrefixLength']){
+							$xml .= ' PrefixLength="'.(int)$indexColumn['PrefixLength'].'"';
+						}
+						$xml .= ' />'."\n";
+					}
+					$xml .= '				</Index>'."\n";
+				}
+				$xml .= '			</Indexes>'."\n";
+			}
 			$xml .= '		</Database>'."\n";
 			$xml .= '	</Class>'."\n";
 		}
@@ -552,6 +572,19 @@ class SmartDatabase implements ArrayAccess, Countable{
 
 					$table->AddColumn($column);
 				}
+
+				$xmlIndexes = $xmlDatabase['v']['Indexes'][0]['v']['Index'] ?? array();
+				foreach($xmlIndexes as $xmlIndex){
+					$indexColumns = array();
+					foreach(($xmlIndex['v']['Field'] ?? array()) as $xmlIndexColumn){
+						$indexColumns[] = array(
+							'Name' => $xmlIndexColumn['a']['Name'],
+							'PrefixLength' => $xmlIndexColumn['a']['PrefixLength'] ?? null
+						);
+					}
+					$table->AddIndex($xmlIndex['a']['Name'], $indexColumns, $xmlIndex['a']['Type'] ?? "NONUNIQUE");
+				}
+
 				$table->Refresh(); //optimization by doing this manually instead of using $table->AutoRefresh
 				$table->AutoRefresh = true; //re-enable auto refresh
 
@@ -864,6 +897,33 @@ class SmartDatabase implements ArrayAccess, Countable{
 			}
 		}
 
+		$multiColumnIndexes = array();
+		foreach($this->_tables as $Table){
+			if($Table->IsAbstract) continue;
+			$tableName = $Table->TableName;
+			$columnNamesLower = array();
+			foreach(array_keys($structure[$tableName] ?? array()) as $structureColumnName){
+				$columnNamesLower[strtolower($structureColumnName)] = $structureColumnName;
+			}
+			foreach($Table->GetIndexes() as $indexName=>$index){
+				$sameNamedColumn = $columnNamesLower[strtolower($indexName)] ?? null;
+				if($sameNamedColumn !== null && $structure[$tableName][$sameNamedColumn]['IndexType'] !== "" && $structure[$tableName][$sameNamedColumn]['Key'] !== "PRI"){
+					throw new Exception("Index '".$indexName."' on table '".$tableName."' has the same name as column '".$sameNamedColumn."', which has its own index. Choose a different index name.");
+				}
+				$indexColumns = array();
+				foreach($index['Columns'] as $indexColumn){
+					$lowerName = strtolower($indexColumn['Name']);
+					if(!isset($columnNamesLower[$lowerName])) throw new Exception("Index '".$indexName."' on table '".$tableName."' references column '".$indexColumn['Name']."', which does not exist on the table.");
+					$prefixLength = $indexColumn['PrefixLength'];
+					if($prefixLength && preg_match('/^(var)?char\((\d+)\)/i', $structure[$tableName][$columnNamesLower[$lowerName]]['Type'], $charMatch) && $prefixLength >= (int)$charMatch[2]){
+						$prefixLength = null;
+					}
+					$indexColumns[] = array('Name'=>$columnNamesLower[$lowerName], 'PrefixLength'=>$prefixLength);
+				}
+				$multiColumnIndexes[$tableName][$indexName] = array('Type'=>$index['Type'], 'Columns'=>$indexColumns);
+			}
+		}
+
 		//TODO: get this hard-coded SQL out of here... move to Sync class for a MySQL database
 		foreach($structure as $tableName=>$columns){
 			$sqlCreateTable = "CREATE TABLE `$tableName` (";
@@ -977,12 +1037,28 @@ class SmartDatabase implements ArrayAccess, Countable{
 			foreach($fulltextColumnNames as $ftColumnName){
 				$sqlCreateTable .= ",FULLTEXT KEY `".$ftColumnName."` (`".$ftColumnName."`)";
 			}
-			
+
+			foreach(($multiColumnIndexes[$tableName] ?? array()) as $indexName=>$index){
+				$sqlCreateTable .= ",".($index['Type'] === "UNIQUE" ? "UNIQUE" : "KEY")." `".$indexName."` (".self::GetIndexColumnsSql($index['Columns']).")";
+			}
+
 			$sqlCreateTable .= ");";
 			$structure[$tableName]["__sqlCreateTable"] = $sqlCreateTable;
 		}
 
+		foreach($multiColumnIndexes as $tableName=>$indexes){
+			$structure[$tableName]["__indexes"] = $indexes;
+		}
+
 		return $structure;
+	}
+
+	private static function GetIndexColumnsSql(array $columns){
+		$parts = array();
+		foreach($columns as $column){
+			$parts[] = "`".$column['Name']."`".(!empty($column['PrefixLength']) ? "(".(int)$column['PrefixLength'].")" : "");
+		}
+		return implode(",", $parts);
 	}
 /////////////////////////////// ReadDatabase //////////////////////////////////
 	/**
@@ -1177,7 +1253,13 @@ class SmartDatabase implements ArrayAccess, Countable{
 				
 				$table->AddColumn($column);
 			}
-			
+
+			foreach(ReadDb_MySQL::Instance()->GetMultiColumnIndexes($this->DbManager, $tableName) as $indexName=>$index){
+				if($index['Type'] === "FULLTEXT" || !preg_match('/^[a-zA-Z0-9_]+$/', $indexName)) continue;
+				if(in_array(null, array_column($index['Columns'], 'Name'), true)) continue;
+				$table->AddIndex($indexName, $index['Columns'], $index['Type']);
+			}
+
 			$table->Refresh(); //optimization by doing this manually instead of using $table->AutoRefresh
 			$table->AutoRefresh = true; //re-enable auto refresh
 

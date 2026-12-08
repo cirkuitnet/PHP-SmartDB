@@ -7,6 +7,7 @@
  * Dual licensed under the MIT or GPL Version 2 licenses.
  * http://www.phpsmartdb.com/license
  */
+require_once(dirname(__FILE__).'/../ReadDb/ReadDb_MySQL.php');
 /**
  * This class will update a database to match a given db structure schema (described below)
  */
@@ -28,6 +29,9 @@
  * 			"IndexType"=>"<UNIQUE|NONUNIQUE|FULLTEXT|empty>", //UNIQUE when Key=PRI,UNI, or MUL. MUL could also mean NONUNIQUE. FULLTEXT for fulltext index
  * 		),
  * 		...(more columns)...
+ * 		"__indexes"=>array( //optional multi-column indexes
+ * 			"<index name>"=>array("Type"=>"<NONUNIQUE|UNIQUE>", "Columns"=>array(array("Name"=>"<column name>", "PrefixLength"=>"<int|null>"), ...)),
+ * 		),
  * 	),
  * 	...(more tables)...
  * )
@@ -159,9 +163,41 @@ class SyncDb_MySQL {
 				$dbManager->Query('SHOW INDEX FROM `'.$tableName.'`');
 				$indexRows = $dbManager->FetchAssocList();
 
+				$currentMultiColumnIndexes = ReadDb_MySQL::ParseMultiColumnIndexes($indexRows);
+				$declaredIndexesByLower = array();
+				foreach(($newFields['__indexes'] ?? array()) as $declaredIndexName=>$declaredIndex){
+					$declaredIndexesByLower[strtolower($declaredIndexName)] = $declaredIndex;
+				}
+				$multiColumnLeadColumns = array();
+				$multiColumnAllMembers = array();
+				$multiColumnMembers = array();
+				foreach($currentMultiColumnIndexes as $currentIndexName=>$currentMultiColumnIndex){
+					$multiColumnLeadColumns[strtolower((string)$currentMultiColumnIndex['Columns'][0]['Name'])] = true;
+					foreach($currentMultiColumnIndex['Columns'] as $memberColumn){
+						$multiColumnAllMembers[strtolower((string)$memberColumn['Name'])] = true;
+					}
+					$declaredIndex =$declaredIndexesByLower[strtolower($currentIndexName)] ?? null;
+					if($declaredIndex !== null && !$this->MultiColumnIndexMatches($currentMultiColumnIndex, $declaredIndex)) continue;
+					foreach($currentMultiColumnIndex['Columns'] as $memberColumn){
+						$multiColumnMembers[strtolower((string)$memberColumn['Name'])][] = array(
+							'IndexName' => $currentIndexName,
+							'Type' => $currentMultiColumnIndex['Type'],
+							'PrefixLength' => (int)$memberColumn['PrefixLength']
+						);
+					}
+				}
+				$hasPrimaryIndex = false;
+				foreach($indexRows as $indexRow){
+					if($indexRow['Key_name'] === 'PRIMARY'){
+						$hasPrimaryIndex = true;
+						break;
+					}
+				}
+
 				//get indexes by columnname
 				$indexesFinal = array();
 				foreach($indexRows as $indexRow){
+					if(isset($currentMultiColumnIndexes[$indexRow['Key_name']])) continue;
 					$fieldName = $indexRow['Column_name']; //get column for this index
 
 					//force index type to FULLTEXT or UNIQUE. if not fulltext, assume it's a unique
@@ -218,6 +254,23 @@ class SyncDb_MySQL {
 						}
 					}
 
+					$fieldNameLower = strtolower($fieldName);
+					if(!isset($indexesFinal[$fieldName]) && !empty($newFields[$fieldName]['IndexType']) && $newFields[$fieldName]['Key'] !== 'PRI'){
+						foreach(($multiColumnMembers[$fieldNameLower] ?? array()) as $member){
+							if($member['Type'] !== $newFields[$fieldName]['IndexType'] || $member['PrefixLength'] !== (int)$newFields[$fieldName]['IndexPrefixLength']) continue;
+							$indexesFinal[$fieldName] = array(
+								'IndexName' => $member['IndexName'],
+								'IndexType' => $newFields[$fieldName]['IndexType'],
+								'IndexPrefixLength' => $newFields[$fieldName]['IndexPrefixLength']
+							);
+							break;
+						}
+					}
+					$isPromotedPrimary = (!$hasPrimaryIndex && $currentField['Key'] === 'PRI' && isset($multiColumnAllMembers[$fieldNameLower]));
+					if((isset($multiColumnLeadColumns[$fieldNameLower]) && $currentField['Key'] !== 'PRI') || $isPromotedPrimary){
+						$currentField['Key'] = (($indexesFinal[$fieldName]['IndexType'] ?? null) === "FULLTEXT" ? "MUL" : "");
+					}
+
 					//set indexes. "IndexType" is not provided in the $currentField assoc ("SHOW FULL FIELDS FROM `$tableName`" doesn't provide this)
 					$indexType = $indexesFinal[$fieldName]['IndexType'] ?? null;
 					if($indexType){ //see if indexType is set
@@ -253,7 +306,9 @@ class SyncDb_MySQL {
 					}
 				}
 				$this->_lastSyncResults[$tableName]['deleted']=$fieldsDeleted;
-				
+
+				list($multiColumnIndexesToDrop, $multiColumnIndexesToAdd) = $this->PlanMultiColumnIndexes($tableName, $indexRows, $currentMultiColumnIndexes, $newFields['__indexes'] ?? array());
+
 				//1: drop keys and indexes, EXCLUDING auto_increment columns
 				//NOTE: mysql will error if there is an auto_increment column without an index defined
 				$this->DropAllKeys($tableName, false);
@@ -307,6 +362,11 @@ class SyncDb_MySQL {
 
 				//6: insert new fields (including keys and indexes on those fields)
 				$this->InsertNewFields($newDbStructure, $tableName);
+
+				//7: multi-column indexes
+				foreach($multiColumnIndexesToAdd as $indexName=>$index){
+					$this->AddMultiColumnIndex($tableName, $indexName, $index, $multiColumnIndexesToDrop[$indexName] ?? null);
+				}
 			}
 		}
 
@@ -359,7 +419,7 @@ class SyncDb_MySQL {
 		if(array_search((string)$tableName, (array)$this->_tablesCreated)!==false) return; //table was created by us now. no need to check it
 		$numFieldsInserted = 0;
 		foreach($newDbStructure[$tableName] as $fieldName=>$properties){
-			if(strcmp($fieldName,"__sqlCreateTable")==0) continue; //skip this entry
+			if(strcmp($fieldName,"__sqlCreateTable")==0 || strcmp($fieldName,"__indexes")==0) continue; //skip this entry
 			if(!isset($properties['verified'])){ //if verified flag is not set, field doesnt exist in db
 				$this->Message(" ---- Field '<b>$fieldName</b>' does not exist in database.");
 				$numFieldsInserted += $this->InsertField($tableName, $properties);
@@ -587,6 +647,125 @@ class SyncDb_MySQL {
 
 	private function DropFulltextIndex($tableName, $fieldName){
 		$this->DropIndex($tableName, $fieldName);
+	}
+
+	const MULTI_COLUMN_INDEX_LOCK_WAIT_TIMEOUT = 10;
+
+	private function PlanMultiColumnIndexes($tableName, $indexRows, $currentIndexes, $newIndexes){
+		$toDrop = array();
+		$toAdd = array();
+
+		$currentNamesByLower = array();
+		foreach($currentIndexes as $indexName=>$index){
+			$currentNamesByLower[strtolower($indexName)] = $indexName;
+		}
+		$allIndexNamesLower = array();
+		foreach($indexRows as $indexRow){
+			$allIndexNamesLower[strtolower($indexRow['Key_name'])] = true;
+		}
+		$queuedForDropLower = array();
+		foreach(($this->_indexesToDrop[$tableName] ?? array()) as $indexNamesArr){
+			foreach($indexNamesArr as $queuedName){
+				$queuedForDropLower[strtolower((string)$queuedName)] = true;
+			}
+		}
+
+		$newNamesLower = array();
+		foreach($newIndexes as $indexName=>$newIndex){
+			$lowerName = strtolower($indexName);
+			$newNamesLower[$lowerName] = true;
+			$currentName = $currentNamesByLower[$lowerName] ?? null;
+			if($currentName !== null){
+				if($this->MultiColumnIndexMatches($currentIndexes[$currentName], $newIndex)) continue;
+				$this->Message(" ---- Index '<b>$indexName</b>' difference. Current: '<b>".$this->DescribeMultiColumnIndex($currentIndexes[$currentName])."</b>', New: '<b>".$this->DescribeMultiColumnIndex($newIndex)."</b>'");
+				if($this->_doDelete == false || $this->_doInsert == false){
+					$this->Message(" -------- <i>Skipping changing index</i>");
+					continue;
+				}
+				$toDrop[$indexName] = $currentName;
+				$toAdd[$indexName] = $newIndex;
+			}
+			else if(isset($allIndexNamesLower[$lowerName]) && !isset($queuedForDropLower[$lowerName])){
+				$this->Message(" ---- <i><b>WARNING:</b> Index '<b>$indexName</b>' can't be added because a single-column index with that name already exists. <b>SKIPPING!</b></i>");
+			}
+			else{
+				$this->Message(" ---- Index '<b>$indexName</b>' (".$this->DescribeMultiColumnIndex($newIndex).") does not exist in database.");
+				$toAdd[$indexName] = $newIndex;
+			}
+		}
+
+		foreach($currentIndexes as $indexName=>$currentIndex){
+			if(!isset($newNamesLower[strtolower($indexName)])){
+				$this->Message(" ---- Index '<b>$indexName</b>' (".$this->DescribeMultiColumnIndex($currentIndex).") is not in the new structure. Keeping it.");
+			}
+		}
+
+		return array($toDrop, $toAdd);
+	}
+
+	private function MultiColumnIndexMatches($currentIndex, $newIndex){
+		if($currentIndex['Type'] !== $newIndex['Type']) return false;
+		if(count($currentIndex['Columns']) !== count($newIndex['Columns'])) return false;
+		foreach($newIndex['Columns'] as $i=>$newColumn){
+			$currentColumn = $currentIndex['Columns'][$i];
+			if(strcasecmp((string)$currentColumn['Name'], (string)$newColumn['Name']) !== 0) return false;
+			if((int)($currentColumn['PrefixLength'] ?? 0) !== (int)($newColumn['PrefixLength'] ?? 0)) return false;
+		}
+		return true;
+	}
+
+	private function DescribeMultiColumnIndex($index){
+		$columns = array();
+		foreach($index['Columns'] as $column){
+			$columns[] = $column['Name'].(!empty($column['PrefixLength']) ? "(".(int)$column['PrefixLength'].")" : "");
+		}
+		return $index['Type']." (".implode(", ", $columns).")";
+	}
+
+	private function AddMultiColumnIndex($tableName, $indexName, $index, $replaceIndexName=null){
+		if($this->_doInsert == false ) {
+			$this->Message(" -------- <i>Skipping adding index</i>");
+			return 0;
+		}
+		$columnsSql = array();
+		foreach($index['Columns'] as $column){
+			$columnsSql[] = "`".$column['Name']."`".(!empty($column['PrefixLength']) ? "(".(int)$column['PrefixLength'].")" : "");
+		}
+		$addSql = "ADD ".($index['Type'] === "UNIQUE" ? "UNIQUE" : "INDEX")." `$indexName` (".implode(",", $columnsSql).")";
+
+		if($replaceIndexName !== null && !$this->_debugMode){
+			$this->_dbManager->Query('SHOW INDEX FROM `'.$tableName.'`');
+			$replaceIndexStillExists = false;
+			foreach($this->_dbManager->FetchAssocList() as $indexRow){
+				if(strcasecmp($indexRow['Key_name'], $replaceIndexName) === 0){
+					$replaceIndexStillExists = true;
+					break;
+				}
+			}
+			if(!$replaceIndexStillExists) $replaceIndexName = null;
+		}
+
+		if($replaceIndexName !== null){
+			$this->Message(" -------- <i>Replacing Index '$replaceIndexName' with '$indexName' on Table '$tableName'</i>");
+			$sql = "ALTER TABLE `$tableName` DROP INDEX `$replaceIndexName`, $addSql";
+		}
+		else{
+			$this->Message(" -------- <i>Adding Index '$indexName' on Table '$tableName'</i>");
+			$sql = "ALTER TABLE `$tableName` $addSql";
+		}
+
+		$this->Query("SET @smartdb_lock_wait_timeout = @@SESSION.lock_wait_timeout");
+		$this->Query("SET SESSION lock_wait_timeout = ".self::MULTI_COLUMN_INDEX_LOCK_WAIT_TIMEOUT);
+		$added = 1;
+		try{
+			$this->Query($sql);
+		}
+		catch(Exception $e){
+			$this->Message(" -------- <i><b>WARNING:</b> Index '$indexName' was not changed: ".htmlspecialchars($e->getMessage())."</i>");
+			$added = 0;
+		}
+		$this->Query("SET SESSION lock_wait_timeout = @smartdb_lock_wait_timeout");
+		return $added;
 	}
 
 	private function CreateTable($tableName, $fields){

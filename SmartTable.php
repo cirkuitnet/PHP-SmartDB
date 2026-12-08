@@ -44,6 +44,7 @@ class SmartTable implements ArrayAccess, Countable{
 				'_primaryKeyIsNonComposite',
 				'_primaryKeyIsNonCompositeAutoIncrement',
 				'_primaryKeyIsNonCompositeNonAutoIncrement',
+				'_indexes',
 				'AutoRefresh'
 			);
 		}
@@ -103,6 +104,58 @@ class SmartTable implements ArrayAccess, Countable{
 	private $_primaryKeyIsNonComposite;
 	private $_primaryKeyIsNonCompositeAutoIncrement;
 	private $_primaryKeyIsNonCompositeNonAutoIncrement;
+
+	private $_indexes = array();
+
+	/**
+	 * Adds a multi-column index to this table. Single-column indexes are set on the Column itself.
+	 * @param string $indexName
+	 * @param array $columns Each element is a column name, or array('Name'=>$columnName, 'PrefixLength'=>$int)
+	 * @param string $indexType "NONUNIQUE" or "UNIQUE"
+	 * @param bool $replaceExisting
+	 * @return bool true if the index was added
+	 */
+	public function AddIndex($indexName, array $columns, $indexType="NONUNIQUE", $replaceExisting=true){
+		if(!is_string($indexName) || !preg_match('/^[a-zA-Z0-9_]+$/', $indexName)) throw new Exception("Invalid index name '".$indexName."' on table '".$this->TableName."'");
+		if(strcasecmp($indexName, 'PRIMARY') === 0) throw new Exception("Index name 'PRIMARY' is reserved on table '".$this->TableName."'");
+		$indexType = strtoupper($indexType);
+		if($indexType !== "NONUNIQUE" && $indexType !== "UNIQUE") throw new Exception("Invalid index type '".$indexType."' for index '".$indexName."' on table '".$this->TableName."'");
+		if(count($columns) < 2) throw new Exception("Index '".$indexName."' on table '".$this->TableName."' needs at least 2 columns. Use the column's own index properties for a single-column index.");
+		foreach(array_keys($this->_indexes) as $existingIndexName){
+			if(strcasecmp($existingIndexName, $indexName) === 0){
+				if(!$replaceExisting) return false;
+				unset($this->_indexes[$existingIndexName]);
+			}
+		}
+
+		$normalized = array();
+		foreach($columns as $column){
+			if(is_string($column)) $column = array('Name'=>$column);
+			if(!is_array($column) || empty($column['Name'])) throw new Exception("Invalid column in index '".$indexName."' on table '".$this->TableName."'");
+			$prefixLength = (isset($column['PrefixLength']) && $column['PrefixLength'] !== '' ? (int)$column['PrefixLength'] : null);
+			if($prefixLength !== null && $prefixLength < 1) throw new Exception("Invalid PrefixLength for column '".$column['Name']."' in index '".$indexName."' on table '".$this->TableName."'");
+			$normalized[] = array('Name'=>$column['Name'], 'PrefixLength'=>$prefixLength);
+		}
+
+		$this->_indexes[$indexName] = array('Type'=>$indexType, 'Columns'=>$normalized);
+		return true;
+	}
+
+	/**
+	 * Returns all multi-column indexes on this table. Key is the index name, value is array('Type'=>"NONUNIQUE"|"UNIQUE", 'Columns'=>array(array('Name'=>..., 'PrefixLength'=>int|null), ...))
+	 * @return array
+	 */
+	public function GetIndexes(){
+		return $this->_indexes;
+	}
+
+	/**
+	 * Removes a multi-column index from this table
+	 * @param string $indexName
+	 */
+	public function RemoveIndex($indexName){
+		unset($this->_indexes[$indexName]);
+	}
 
 	/**
 	 * Returns an assoc of all Columns. The returned array's key=$columnName, value=$Column
@@ -374,6 +427,10 @@ class SmartTable implements ArrayAccess, Countable{
 					}
 				}
 			}
+		}
+
+		foreach($Table->GetIndexes() as $indexName=>$index){
+			$this->AddIndex($indexName, $index['Columns'], $index['Type'], false);
 		}
 	}
 
