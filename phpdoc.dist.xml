@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<phpdoc>
+    <title>SmartDatabase</title>
+    <parser>
+        <target>documentation</target>
+    </parser>
+    <transformer>
+        <target>documentation</target>
+    </transformer>
+    <files>
+        <directory>.</directory>
+        <ignore>tests/*</ignore>
+        <ignore>samples/*</ignore>
+        <ignore>manage/*</ignore>
+        <ignore>DbManagers/DbManager_Tests.php</ignore>
+    </files>
+    <transformations>
+        <template name="clean" />
+    </transformations>
+</phpdoc>

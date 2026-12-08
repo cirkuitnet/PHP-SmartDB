@@ -618,8 +618,8 @@ class SyncDb_MySQL {
 				$this->Message(" ---------- <i><b>WARNING:</b> '".$newDbField['Field']."' is type '".$newDbField['Type']." which does not support default values. <b>Default value '".$newDbField['Default']."' ignored.</b></i>");
 				$default = "";
 			}
-			else if( ($dataTypeLower == 'timestamp' || $dataTypeLower == 'datetime') && strtoupper($newDbField['Default']) == 'CURRENT_TIMESTAMP'){
-				//no quotes around default value
+			else if( ($dataTypeLower == 'timestamp' || $dataTypeLower == 'datetime') && stripos($newDbField['Default'], 'CURRENT_TIMESTAMP')!==false ){ //note this covers CURRENT_TIMESTAMP or current_timestamp() for mariadb
+				//no quotes around default value for CURRENT_TIMESTAMP or current_timestamp()
 				$default = "DEFAULT {$newDbField['Default']}";
 			}
 			else{
@@ -667,7 +667,7 @@ class SyncDb_MySQL {
 				$default = "";
 			}
 			else if( ($dataTypeLower == 'timestamp' || $dataTypeLower == 'datetime') && strtoupper($newDbField['Default']) == 'CURRENT_TIMESTAMP'){
-				//no quotes around default value for CURRENT_TIMESTAMP
+				//no quotes around default value for CURRENT_TIMESTAMP or current_timestamp()
 				$default = "DEFAULT {$newDbField['Default']}";
 			}
 			else{
@@ -737,4 +737,3 @@ class SyncDb_MySQL {
 		$this->_lastSyncResultsMessage .= $str."<br>\n";
 	}
 }
-?>

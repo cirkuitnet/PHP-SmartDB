@@ -74,6 +74,7 @@
                               <xs:enumeration value="select" id="select" />
                               <xs:enumeration value="textarea" id="textarea" />
                               <xs:enumeration value="hidden" id="hidden" />
+                              <xs:enumeration value="html" id="html" />
                               <xs:enumeration value="colorpicker" />
                               <xs:enumeration value="datepicker" />
                               <xs:enumeration value="slider" />
@@ -88,6 +89,8 @@
                         <xs:attribute name="PrimaryKey" type="xs:boolean" use="optional" />
                         <xs:attribute name="AutoIncrement" type="xs:boolean" use="optional" />
                         <xs:attribute name="ForeignKeyID" type="xs:int" use="optional" />
+                        <xs:attribute name="ApiAllowGet" type="xs:boolean" default="true" />
+                        <xs:attribute name="ApiAllowSet" type="xs:boolean" default="true" />
                       </xs:complexType>
                     </xs:element>
                   </xs:sequence>

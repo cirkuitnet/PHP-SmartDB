@@ -57,6 +57,8 @@ class SmartColumn{
 				'RegexCheck',
 				'RegexFailMessage',
 				'SortOrder',
+				'ApiAllowGet',
+				'ApiAllowSet',
 				'_relations',
 				'_aliases'
 			);
@@ -235,6 +237,21 @@ class SmartColumn{
 	 * @var int Mostly for internal/backend nitty-gritties. This value represents where this column's position is in comparison with other columns in the table. Used when Synchronizing with the database. 1 is the first column, 2 is the second, etc.
 	 */
 	public $SortOrder;
+
+	/**
+	 * @var bool Default is true. API-specific read gate, orthogonal to $AllowGet (which controls
+	 * general PHP-side cell access). Loaded from the XML attribute "ApiAllowGet". Override to
+	 * false to hide a column from API GET responses and the descriptor catalog while still
+	 * allowing internal PHP code to read the column.
+	 */
+	public $ApiAllowGet = true;
+
+	/**
+	 * @var bool Default is true. API-specific write gate, orthogonal to $AllowSet. Loaded from
+	 * the XML attribute "ApiAllowSet". Override to false to prevent API writes to a column
+	 * while still allowing internal PHP code to set it.
+	 */
+	public $ApiAllowSet = true;
 
 	/**
 	 * Constructor
@@ -503,7 +520,7 @@ class SmartColumn{
 	/**
 	 * Runs an aggregate function over a column and returns the value. Function names include: "max", "min", "sum", "avg", "count-distinct"
 	 * TODO: Currently has hard coded SQL for MySQL... need to move this to the DbManager at some point, somehow
-	 * @param string $aggregateFunction The function to run on the column: "max", "min", "sum", "avg", "num-distinct"
+	 * @param string $aggregateFunction The function to run on the column: "max", "min", "sum", "avg", "count-distinct"
 	 * @param array $lookupAssoc An assoc-array of column=>value to filter for max value. For example: array("column1"=>"lookupVal", "column2"=>"lookupVal", ...)
 	 * @param array $options [optional] (none yet)
 	 * @return mixed The aggregate value of the column, optionally filtered by $lookupAssoc

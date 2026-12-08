@@ -36,6 +36,7 @@ class DbManager_MySQL implements DbManager {
 	const MYSQLI_DRIVER = 2;
 	
 	protected $_serverVersion;
+	protected $_serverType;
 	
 	private $PHP_INT_MAX; //the PHP_INT_MAX constant doesnt work in some encrypters
 	private $PHP_INT_MAX_HALF;
@@ -299,23 +300,46 @@ class DbManager_MySQL implements DbManager {
 	/**
 	 * Returns the version of MySQL server currently connected to. Can use something like: version_compare($serverVersion,'1.2.3','>='); to compare versions
 	 * @return string - version of the mysql server if successful, false on failure
-	 * @see DbManager_MySQL::GetServerVersion() DbManager_MySQL::GetServerVersion() 
+	 * @see DbManager_MySQL::GetServerType() DbManager_MySQL::GetServerType() 
 	 */
 	public function GetServerVersion() {
 		if($this->_serverVersion) return $this->_serverVersion;
+		$this->QueryServerInfo();
+		return $this->_serverVersion;
+	}
+	
+	/**
+	 * Returns type of server, 'mysql' or 'mariadb'
+	 * @return string - type of server, 'mysql' or 'mariadb'
+	 * @see DbManager_MySQL::GetServerVersion() DbManager_MySQL::GetServerVersion() 
+	 */
+	public function GetServerType() {
+		if($this->_serverType) return $this->_serverType;
+		$this->QueryServerInfo();
+		return $this->_serverType;
+	}
+	
+	/**
+	 * Helper function to get server info. Sets $this->_serverVersion and $this->_serverType
+	 * @see DbManager_MySQL::GetServerVersion() DbManager_MySQL::GetServerVersion() 
+	 * @see DbManager_MySQL::GetServerType() DbManager_MySQL::GetServerType() 
+	 */
+	private function QueryServerInfo(){
 		if(!$this->_isConnected){
 			$this->OpenConnection(array(
 				'skip-select-db' => false
 			));
 		}
 		if($this->_driver == self::MYSQL_DRIVER){ //-- mysql
-			$this->_serverVersion = preg_replace('#[^0-9\.]#', '', mysql_get_server_info($this->_connection));
+			$serverInfo = mysql_get_server_info($this->_connection);
 		}
 		else{ //-- mysqli
 			//return mysqli_get_server_version($this->_connection);
-			$this->_serverVersion = preg_replace('#[^0-9\.]#', '', mysqli_get_server_info($this->_connection));
+			$serverInfo = mysqli_get_server_info($this->_connection);
 		}
-		return $this->_serverVersion;
+		
+		$this->_serverVersion = preg_replace('#[^0-9\.]#', '', $serverInfo);
+		$this->_serverType = (strpos( strtolower($serverInfo), 'mariadb') !== false ? 'mariadb' : 'mysql');
 	}
 
 	/**
@@ -1723,12 +1747,14 @@ class DbManager_MySQL implements DbManager {
 			"skip-select-db" => true
 		);
 		
-		// For mysql database server version 5.7.6, see https://www.cyberciti.biz/faq/mysql-change-user-password/
-		$serverVersion = $this->GetServerVersion();
-		if (version_compare($serverVersion,'5.7.6','>=')) { 
+		// For mysql database server version 5.7.6, some user management syntax changed: https://www.cyberciti.biz/faq/mysql-change-user-password/
+		$serverType = $this->GetServerType(); //'mysql' or 'mariadb'
+		$serverVersion = $this->GetServerVersion(); //can use: version_compare($serverVersion,'1.2.3','>=');
+
+		if ( $serverType == 'mariadb' || ($serverType == 'mysql' && version_compare($serverVersion,'5.7.6','>=')) ) { //newer mysql and mariadb
 			$sql = "ALTER USER '".$this->EscapeString($username, $connectOptions)."'@'".$this->EscapeString($host, $connectOptions)."' IDENTIFIED BY '".$this->EscapeString($password, $connectOptions)."'";
 		}
-		else{ //older mysql
+		else{ //older mysql (also works with mariadb, but it less preferred compared to the above
 			$sql = "SET PASSWORD FOR '".$this->EscapeString($username, $connectOptions)."'@'".$this->EscapeString($host, $connectOptions)."' = PASSWORD('".$this->EscapeString($password, $connectOptions)."')";
 		}
 		

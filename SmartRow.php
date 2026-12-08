@@ -995,6 +995,7 @@ class SmartRow implements ArrayAccess, JsonSerializable{
 	 * @param object $value The new value for the cell at the given column name ($key)
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetSet($key,$value){
 		$this->Cell($key)->SetValue($value);
 	}
@@ -1004,6 +1005,7 @@ class SmartRow implements ArrayAccess, JsonSerializable{
 	 * @return The value in the cell at the given column name ($key)
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetGet($key){
 	    return $this->Cell($key);
 	}
@@ -1012,6 +1014,7 @@ class SmartRow implements ArrayAccess, JsonSerializable{
 	 * @param string $key The column name
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetUnset($key){
 	    $this->Cell($key)->SetValue(null);
 	}
@@ -1020,6 +1023,7 @@ class SmartRow implements ArrayAccess, JsonSerializable{
 	 * @param string $offset The column name
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetExists($offset){
 	    return $this->Table->ColumnExists($offset);
 	}
@@ -1031,6 +1035,7 @@ class SmartRow implements ArrayAccess, JsonSerializable{
 	 * Implements 'JsonSerializable' interface so this object can be converted to json directly with: "json_encode($SMARTROW)"
 	 * @see JsonSerializable::jsonSerialize()
 	 */
+	#[\ReturnTypeWillChange]
 	public function jsonSerialize() {
 		return $this->GetColumnValues();
 	}
@@ -1042,6 +1047,7 @@ class SmartRow implements ArrayAccess, JsonSerializable{
 	 * @see SmartRow::ToString() SmartRow::ToString()
 	 * @return string This row's status and columns with current values. Will will need to print/echo to see results.
 	 */
+	#[\ReturnTypeWillChange]
 	public function __toString(){
 		try{
 			return $this->ToString();

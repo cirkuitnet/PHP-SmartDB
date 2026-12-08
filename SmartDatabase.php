@@ -25,7 +25,7 @@ require_once(dirname(__FILE__).'/SmartRow.php');
  * @package SmartDatabase
  */
 class SmartDatabase implements ArrayAccess, Countable{
-	const Version = "1.47"; //should update this for ANY change to structure at least. used for determining if a serialized SmartDatabase object is invalid/out of date
+	const Version = "1.49"; //should update this for ANY change to structure at least. used for determining if a serialized SmartDatabase object is invalid/out of date
 	
 	/////////////////////////////// SERIALIZATION - At top so we don't forget to update these when we add new vars //////////////////////////
 		/**
@@ -325,6 +325,12 @@ class SmartDatabase implements ArrayAccess, Countable{
 				if($Column->AllowSet == false){ //true is default, so only print if false
 					$xml .= ' AllowSet="'.bs($Column->AllowSet).'"';
 				}
+				if($Column->ApiAllowGet == false){ //true is default, so only print if false
+					$xml .= ' ApiAllowGet="'.bs($Column->ApiAllowGet).'"';
+				}
+				if($Column->ApiAllowSet == false){ //true is default, so only print if false
+					$xml .= ' ApiAllowSet="'.bs($Column->ApiAllowSet).'"';
+				}
 				if($Column->TrimAndStripTagsOnSet){
 					$xml .= ' TrimAndStripTagsOnSet="'.bs($Column->TrimAndStripTagsOnSet).'"';
 				}
@@ -516,7 +522,11 @@ class SmartDatabase implements ArrayAccess, Countable{
 					$column->RegexCheck = $xmlColumn['a']['InputRegexCheck'] ?? null;
 					$column->RegexFailMessage = $xmlColumn['a']['InputRegexFailError'] ?? null;
 					$column->SortOrder = $xmlColumn['a']['SortOrder'] ?? null;
-					
+
+					// API-specific access gates (default true; override to false to hide from API only)
+					$column->ApiAllowGet = (isset($xmlColumn['a']['ApiAllowGet']) && strtolower($xmlColumn['a']['ApiAllowGet']) === 'false' ? false : true); //default value is true
+					$column->ApiAllowSet = (isset($xmlColumn['a']['ApiAllowSet']) && strtolower($xmlColumn['a']['ApiAllowSet']) === 'false' ? false : true); //default value is true
+
 					//add column possible values. if set and the data type is enum or set, these will be used as the only possible values instead of the enum/set values (ie you can use a subset of the possible values specified in the enum/set data type)
 					$possibleValues = trim($xmlColumn['a']['PossibleValues'] ?? '');
 					if( $possibleValues ){ //if the "PossibleValues" attribute exists..
@@ -743,6 +753,7 @@ class SmartDatabase implements ArrayAccess, Countable{
 	private function BuildSyncStructure(){
 		//mysql handles the sync structure differently based on version
 		$serverVersion = $this->DbManager->GetServerVersion(); //can use: version_compare($serverVersion,'1.2.3','>=');
+		$serverType = $this->DbManager->GetServerType(); //'mysql' or 'mariadb'
 		$isServerVersion5 = (strpos($serverVersion,'5.') === 0);
 		//$isServerVersion8 = (strpos($serverVersion,'8.') === 0);
 
@@ -771,12 +782,20 @@ class SmartDatabase implements ArrayAccess, Countable{
 					$structure[$tableName][$columnName]["Type"] .= "({$Column->MaxSize})";
 				}
 				else if (strpos($dataTypeLower,"int")!==false){ //..int.. type
-					if ($isServerVersion5) { //older mysql adds sizes to int, not newer mysql, even if you specify one
+					if ($serverType == 'mariadb' || ($isServerVersion5 && $serverType=='mysql')) { //mariadb and older mysql adds sizes to int, not newer mysql, even if you specify one
 						$size = (empty($Column->MaxSize) ? "1" : $Column->MaxSize);
 						$structure[$tableName][$columnName]["Type"] .= "($size)";
 					}
 					if($Column->IsPrimaryKey){ //..int.. primary key
 						$structure[$tableName][$columnName]["Type"] .= " unsigned";
+					}
+				}
+				else if (strpos($dataTypeLower,"timestamp")!==false || strpos($dataTypeLower,"datetime")!==false){ //..date.. type
+					if(stripos($Column->DefaultValue,"CURRENT_TIMESTAMP")!==false){
+						//mariadb shows "current_timestamp()" instead of "CURRENT_TIMESTAMP" when reading a db structure
+						if ($serverType == 'mariadb'){
+							$Column->DefaultValue = 'current_timestamp()';
+						}
 					}
 				}
 				else if (strpos($dataTypeLower,"bool")!==false){ //..bool.. type
@@ -895,7 +914,8 @@ class SmartDatabase implements ArrayAccess, Countable{
 						error_log("WARNING: '".$columnProps['Field']."' is type '".$columnProps['Type']." which does not support default values. Default value '".$columnProps['Default']."' ignored.");
 						//$sqlCreateTable .= ""; //no default allowed
 					}
-					else if( ($dataTypeLower == 'timestamp' || $dataTypeLower == 'datetime') && strtoupper($columnProps['Default']) == 'CURRENT_TIMESTAMP'){
+					else if( ($dataTypeLower == 'timestamp' || $dataTypeLower == 'datetime') && stripos($columnProps['Default'], "CURRENT_TIMESTAMP")!==false){
+						//match both "current_timestamp()" and "CURRENT_TIMESTAMP"
 						//no quotes around default value
 						$sqlCreateTable .= " DEFAULT {$columnProps['Default']} ";
 					}
@@ -1174,6 +1194,7 @@ class SmartDatabase implements ArrayAccess, Countable{
 	 * So $Database[]=$Table; ... $Database['tablename']=$Table; ... $Database[123]=$Table; --- are all the same!
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
     public function offsetSet($key,$Table){
 		if(!($Table instanceof SmartTable)) throw new Exception("Can only add Table instances to a Database using array notation.");
 		$this->AddTable($Table);
@@ -1181,18 +1202,21 @@ class SmartDatabase implements ArrayAccess, Countable{
 	/**
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetGet($tablename){
 	    return $this->GetTable($tablename);
 	}
 	/**
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetUnset($tablename){
 	    $this->RemoveTable($tablename);
 	}
 	/**
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetExists($tablename){
 	    return isset($this->_tables[$tablename]);
 	}
@@ -1202,6 +1226,7 @@ class SmartDatabase implements ArrayAccess, Countable{
 	 * For the Countable interface, this allows us to do count($database) to return the number of tables.
 	 * @return int The number of tables in this database.
 	 */
+	#[\ReturnTypeWillChange]
 	public function count() {
         return count($this->_tables);
     }
@@ -1277,14 +1302,26 @@ class SmartDatabase implements ArrayAccess, Countable{
 		if( $memcachedExists ){
 			try{
 				//check for cached smartdb
-				$mc = new MemCached();
-				$mc->addServer($options['memcached-host'], $options['memcached-port']);
-				
-				//set options
-				$mc->setOption( Memcached::OPT_SERIALIZER, $options['memcached-serializer'] );
-				$mc->setOption( Memcached::OPT_CONNECT_TIMEOUT, $options['memcached-timeout'] ); 
-				$mc->setOption( Memcached::OPT_COMPRESSION, $options['memcached-compression'] );
-				
+				//reuse one memcached client per host:port for this request — GetCached() runs once per project
+				//schema (typically 3x/request: simfo, cms, tms), and each fresh client costs another connection
+				//setup. note: the first caller's serializer/timeout/compression options win for the pooled client
+				static $mcPool = array();
+				$mcPoolKey = $options['memcached-host'].':'.$options['memcached-port'];
+				if( !empty($mcPool[$mcPoolKey]) ){
+					$mc = $mcPool[$mcPoolKey];
+				}
+				else{
+					$mc = new MemCached();
+					$mc->addServer($options['memcached-host'], $options['memcached-port']);
+
+					//set options
+					$mc->setOption( Memcached::OPT_SERIALIZER, $options['memcached-serializer'] );
+					$mc->setOption( Memcached::OPT_CONNECT_TIMEOUT, $options['memcached-timeout'] );
+					$mc->setOption( Memcached::OPT_COMPRESSION, $options['memcached-compression'] );
+
+					$mcPool[$mcPoolKey] = $mc;
+				}
+
 				//try to get the key from cache
 				$cachedDb = $mc->get( $options['memcached-key'] );
 				

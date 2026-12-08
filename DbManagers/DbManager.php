@@ -39,6 +39,7 @@ interface DbManager {
 	public function OpenConnection($options = null);
     public function CloseConnection();
     public function GetServerVersion();
+	public function GetServerType();
     
     //utility functions
     public function IsOperator($keyword);
@@ -59,4 +60,3 @@ interface DbManager {
 	public function GrantGlobalFilePermissions($username, $host="localhost");
 	public function RevokeUserPermissions($databaseName, $uesrname, $host="localhost");
 }
-?>

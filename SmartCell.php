@@ -521,6 +521,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 			case 'colorpicker': return $this->GetColorpickerFormObject($param1, $param2, $param3);
 			case 'datepicker': return $this->GetDatepickerFormObject($param1, $param2, $param3);
 			case 'slider': return $this->GetSliderFormObject($param1, $param2, $param3);
+			case 'html': return $this->GetHtmlFormObject($param1, $param2, $param3);
 			default: throw new Exception("Invalid Form Object Type: $formObjectType");
 		}
 	}
@@ -762,7 +763,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 
 				$attribsHtml = $this->BuildAttribsHtml($customAttribsFinal);
 				$formObjHtml .= '<div class="'.$this->GetDefaultFormObjectId( $options['id-suffix'] ).'_'.self::MakeValidHtmlId($value).'"><label>'
-									.'<input'.$attribsHtml.'><span class="multiInputCheckboxValue">'.htmlspecialchars($value).'</span>'
+									.'<input'.$attribsHtml.'><span class="multiInputCheckboxValue">'.htmlspecialchars($value ?? '').'</span>'
 								.'</label></div>';
 			}
 			$formObjHtml .= '</div>';
@@ -934,11 +935,11 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 				$optionCount = 0;
 				foreach ($keyValuePairs as $key => $value){
 					$key = htmlspecialchars($key);
-					$value = htmlspecialchars($value);
+					$value = htmlspecialchars($value ?? '');
 					$selectObjHtml .= '<option value="'.$key.'"';
 					foreach ($currentValue as $thisCurrentValue){
 						//get formatted $currentValue
-						$thisCurrentValue = htmlspecialchars($thisCurrentValue);
+						$thisCurrentValue = htmlspecialchars($thisCurrentValue ?? '');
 						
 						if( (!$options['force-selected-key'] && $key==$thisCurrentValue) || ($options['force-selected-key']==$key) ){
 							$selectObjHtml .= ' selected="selected"';
@@ -958,12 +959,12 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 			}
 			else{
 				//get formatted $currentValue
-				$currentValue = htmlspecialchars($currentValue);
+				$currentValue = htmlspecialchars($currentValue ?? '');
 				
 				//non-multi select (1 current value)
 				foreach ($keyValuePairs as $key => $value){
 					$key = htmlspecialchars($key);
-					$value = htmlspecialchars($value);
+					$value = htmlspecialchars($value ?? '');
 					$selectObjHtml .= '<option value="'.$key.'"';
 				
 					if( (!$options['force-selected-key'] && $key==$currentValue) || ($options['force-selected-key']==$key) ) $selectObjHtml .= ' selected="selected"';
@@ -1010,7 +1011,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 		}
 		
 		//get formatted $currentValue
-		$currentValue = htmlspecialchars($currentValue); 
+		$currentValue = htmlspecialchars($currentValue ?? ''); 
 
 		//OPTIONS
 		$defaultOptions = array( //default options
@@ -1435,6 +1436,11 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 		if(!empty($options['show-required-marker'])) $requiredMark = '<span class="formFieldRequiredMarker">*</span>';
 		return $formObjHtml.$slider.$requiredMark;
 	}
+	
+	//for now, this just wraps GetTextareaFormObject()
+	public function GetHtmlFormObject(array $customAttribs=null, array $options=null){
+		return $this->GetTextareaFormObject($customAttribs, $options);
+	}
 
 	/**
 	 * Builds a string of HTML of the giben attribtutes. ie ' class="myclass" id="someId" disable="disabled"'
@@ -1630,7 +1636,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 						if(!$this->Row->Exists()){ //$this row doesnt exist, so the found value is in use in another row
 							
 							//get formatted $currentValue
-							$currentValue = htmlspecialchars($this->GetRawValue()); 
+							$currentValue = htmlspecialchars($this->GetRawValue() ?? ''); 
 							
 							$errors .= "Selected '{$this->Column->DisplayName}' (".$currentValue.") is already in use. Please select another value.";
 							$errors .= $options['error-message-suffix'];
@@ -1643,7 +1649,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 									//found row is not $this row, so found value is in use in another row
 									
 									//get formatted $currentValue
-									$currentValue = htmlspecialchars($this->GetRawValue()); 
+									$currentValue = htmlspecialchars($this->GetRawValue() ?? ''); 
 									
 									$errors .= "Selected '{$this->Column->DisplayName}' (".$currentValue.") is already in use. Please select another value.";
 									$errors .= $options['error-message-suffix'];
@@ -1669,6 +1675,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 	 * @param object $value The new value for the cell at the given column name ($key)
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetSet($key,$value){
 		if($this->Column->DataType !== 'array') throw new \Exception('Cannot use SmartCell "'.$this->Column->ColumnName.'" ('.$this->Column->DataType.') as array');
 		$array = $this->GetValue();
@@ -1681,6 +1688,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 	 * @return The value in the cell at the given column name ($key)
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetGet($key){
 		if($this->Column->DataType !== 'array') throw new \Exception('Cannot use SmartCell "'.$this->Column->ColumnName.'" ('.$this->Column->DataType.') as array');
 		$array = $this->GetValue();
@@ -1691,6 +1699,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 	 * @param string $key The column name
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetUnset($key){
 		if($this->Column->DataType !== 'array') throw new \Exception('Cannot use SmartCell "'.$this->Column->ColumnName.'" ('.$this->Column->DataType.') as array');
 		$array = $this->GetValue();
@@ -1702,6 +1711,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 	 * @param string $offset The column name
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetExists($offset){
 		if($this->Column->DataType !== 'array') throw new \Exception('Cannot use SmartCell "'.$this->Column->ColumnName.'" ('.$this->Column->DataType.') as array');
 		$array = $this->GetValue();
@@ -1713,6 +1723,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 	 * For the Countable interface, this allows us to do count($table) to return the number of rows in the table.
 	 * @return int The number of rows in this table.
 	 */
+	#[\ReturnTypeWillChange]
 	public function count() {
 		if($this->Column->DataType !== 'array') throw new \Exception('Cannot use SmartCell "'.$this->Column->ColumnName.'" ('.$this->Column->DataType.') as array');
 		$array = $this->GetValue();
@@ -1724,6 +1735,7 @@ class SmartCell implements ArrayAccess, Countable, IteratorAggregate{
 	 * For the IteratorAggregate interface, this allows us to do foreach($SmartCell as $i=>$val)
 	 * @return Iterator
 	 */
+	#[\ReturnTypeWillChange]
 	public function getIterator() {
 		if($this->Column->DataType !== 'array') throw new \Exception('Cannot use SmartCell "'.$this->Column->ColumnName.'" ('.$this->Column->DataType.') as array');
 		$array = $this->GetValue();

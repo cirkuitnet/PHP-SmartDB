@@ -399,6 +399,7 @@ class SmartTable implements ArrayAccess, Countable{
 	 * So $Table[]=$Column; ... $Table['columnname']=$Column; ... $Table[123]=$Column; --- are all the same!
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
     public function offsetSet($key,$Column){
 		if(!($Column instanceof SmartColumn)) throw new Exception("Can only add Column instances to a Table using array notation.");
 		$this->AddColumn($Column);
@@ -406,18 +407,21 @@ class SmartTable implements ArrayAccess, Countable{
 	/**
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetGet($columnName){
 	    return $this->GetColumn($columnName);
 	}
 	/**
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetUnset($columnName){
 	    $this->RemoveColumn($columnName);
 	}
 	/**
 	 * @ignore
 	 */
+	#[\ReturnTypeWillChange]
 	public function offsetExists($columnName){
 	    return $this->ColumnExists($columnName);
 	}
@@ -427,6 +431,7 @@ class SmartTable implements ArrayAccess, Countable{
 	 * For the Countable interface, this allows us to do count($table) to return the number of rows in the table.
 	 * @return int The number of rows in this table.
 	 */
+	#[\ReturnTypeWillChange]
 	public function count() {
 		$dbManager = $this->Database->DbManager;
 		if(!$dbManager) throw new Exception("DbManager is not set. DbManager must be set to use function '".__FUNCTION__."'. ");
